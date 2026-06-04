@@ -147,7 +147,9 @@ document.addEventListener('DOMContentLoaded', function() {
         console.log('No playlist param, loading videos and playlists as usual');
         // Нет playlist, загружаем видео и плейлисты как обычно
         fetchVideos();
-        fetchPlaylists();
+        fetchPlaylists().then(() => {
+            showPlaylists();
+        });
         // Обрабатываем параметр video (если есть)
         if (params.video) {
             setTimeout(() => playVideo(params.video, params.t), 500);
