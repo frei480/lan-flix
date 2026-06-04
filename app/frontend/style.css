@@ -228,18 +228,21 @@ html {
 }
 
 .content-section {
-    padding: 10px 4%;
-    margin-top: -50px;
+    padding: 10px 2%;
     position: fixed;
-    bottom: 0;
-    left: 0;
+    top: 0;
     right: 0;
+    width: 300px;
+    height: 100vh;
     z-index: 11;
     background-color: #141414;
-    max-height: 50vh;
-    overflow-y: scroll;
-    transform: translateY(calc(100% - 40px));
+    overflow-y: auto;
+    transform: translateX(100%);
     transition: transform 0.3s ease;
+    /* sidebar initially hidden; slide in when active */
+}
+.content-section.active {
+    transform: translateX(0);
 }
 
 .content-section:hover,
@@ -307,13 +310,13 @@ html {
 
 .video-row {
     display: flex;
+    flex-direction: column;
     gap: 10px;
-    overflow-x: auto;
-    overflow-y: hidden;
+    overflow-y: auto;
+    overflow-x: hidden;
     padding: 10px 20px;
-    /* padding-bottom: 10px; */
     justify-content: flex-start;
-    align-items: center; 
+    align-items: stretch;
 }
 
 .loader-anchor {
