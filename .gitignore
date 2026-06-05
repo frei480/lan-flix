@@ -8,4 +8,8 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Frontend dependencies and build artifacts
+app/frontend/node_modules/
+app/frontend/dist/
 .env

@@ -122,7 +122,10 @@ document.addEventListener('DOMContentLoaded', function() {
     const videoRow = document.getElementById('video-row');
     if (videoRow) {
         videoRow.addEventListener('wheel', (e) => {
-            if (e.deltaY !== 0) {
+            const canScrollHorizontal = videoRow.scrollWidth > videoRow.clientWidth;
+            const canScrollVertical = videoRow.scrollHeight > videoRow.clientHeight;
+
+            if (canScrollHorizontal && !canScrollVertical && e.deltaY !== 0) {
                 e.preventDefault();
                 videoRow.scrollLeft += e.deltaY;
             }
@@ -171,7 +174,7 @@ function initInfiniteScroll() {
 
     const options = {
         root: row,
-        rootMargin: '0px 300px 0px 0px', // Начинаем загрузку за 300px до того, как якорь покажется справа
+        rootMargin: '0px 0px 300px 0px', // Начинаем загрузку за 300px до того, как якорь покажется снизу
         threshold: 0.1
     };
     const observer = new IntersectionObserver((entries) => {
