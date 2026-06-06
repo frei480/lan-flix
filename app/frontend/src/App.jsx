@@ -195,10 +195,8 @@ async function copyToClipboard(text) {
 }
 
 function App() {
-  const [view, setView] = useState('all');
   const [videos, setVideos] = useState([]);
   const [playlists, setPlaylists] = useState([]);
-  const [playlistVideos, setPlaylistVideos] = useState([]);
   const [selectedPlaylist, setSelectedPlaylist] = useState(null);
   const [selectedVideo, setSelectedVideo] = useState(null);
   const [transcriptBlocks, setTranscriptBlocks] = useState([]);
@@ -206,13 +204,12 @@ function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [showSearch, setShowSearch] = useState(false);
-  const [skip, setSkip] = useState(0);
-  const [hasMore, setHasMore] = useState(true);
-  const [isLoading, setIsLoading] = useState(false);
+  const [playlistSkip, setPlaylistSkip] = useState(0);
+  const [hasMorePlaylists, setHasMorePlaylists] = useState(true);
+  const [isPlaylistLoading, setIsPlaylistLoading] = useState(false);
   const [copyMessage, setCopyMessage] = useState('');
   const [language, setLanguage] = useState(localStorage.getItem('language') || 'ru');
-  const listRef = useRef(null);
-  const sentinelRef = useRef(null);
+  const playlistSentinelRef = useRef(null);
   const videoRef = useRef(null);
 
   useEffect(() => {
@@ -223,84 +220,68 @@ function App() {
     const { video, playlist, t } = getUrlParams();
 
     if (playlist) {
-      fetchPlaylists().then(() => {
-        fetchPlaylistDetails(playlist).then(() => {
-          if (video) {
-            openVideoById(video, t || 0);
-          }
+      fetchPlaylistDetails(playlist);
+      if (video) {
+        fetchVideoById(video).then((vid) => {
+          if (vid) openVideo(vid, t || 0);
         });
-      });
+      }
       return;
     }
 
-    fetchNextVideos();
+    // Load initial playlists
     fetchPlaylists();
 
     if (video) {
-      openVideoById(video, t || 0);
+      fetchVideoById(video).then((vid) => {
+        if (vid) openVideo(vid, t || 0);
+      });
     }
-  }, []);
+}, []);
 
-  useEffect(() => {
-    if (!copyMessage) return;
-    const timeout = setTimeout(() => setCopyMessage(''), 2000);
-    return () => clearTimeout(timeout);
-  }, [copyMessage]);
+   useEffect(() => {
+     const container = document.querySelector('.sidebar-content');
+     const anchor = playlistSentinelRef.current;
+     if (!container || !anchor) return;
 
-  useEffect(() => {
-    if (view !== 'all' || !hasMore) return;
-    const container = listRef.current;
-    const anchor = sentinelRef.current;
-    if (!container || !anchor) return;
+     const root = container.scrollHeight > container.clientHeight ? container : null;
+     const observer = new IntersectionObserver(
+       (entries) => {
+         if (entries[0].isIntersecting && !isPlaylistLoading && hasMorePlaylists) {
+           fetchPlaylists();
+         }
+       },
+       {
+         root,
+         rootMargin: '0px 0px 300px 0px',
+         threshold: 0.1,
+       }
+     );
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0].isIntersecting && !isLoading && hasMore) {
-          fetchNextVideos();
-        }
-      },
-      {
-        root: container,
-        rootMargin: '0px 0px 200px 0px',
-        threshold: 0.1
-      }
-    );
+     observer.observe(anchor);
+     return () => observer.disconnect();
+   }, [hasMorePlaylists, isPlaylistLoading]);
 
-    observer.observe(anchor);
-    return () => observer.disconnect();
-  }, [view, hasMore, isLoading, videos]);
-
-  const fetchNextVideos = async () => {
-    if (isLoading || !hasMore || view !== 'all') return;
-    setIsLoading(true);
+   const fetchPlaylists = async () => {
+    if (isPlaylistLoading || !hasMorePlaylists) return;
+    setIsPlaylistLoading(true);
 
     try {
-      const response = await fetch(`${API_BASE}/videos/?skip=${skip}&limit=${PAGE_SIZE}`);
-      const newVideos = await response.json();
-      if (!Array.isArray(newVideos)) {
-        throw new Error('Unexpected response while loading videos');
-      }
-
-      setVideos((current) => [...current, ...newVideos]);
-      setSkip((current) => current + newVideos.length);
-      if (newVideos.length < PAGE_SIZE) {
-        setHasMore(false);
-      }
-    } catch (error) {
-      console.error('Error loading videos:', error);
-      setHasMore(false);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const fetchPlaylists = async () => {
-    try {
-      const response = await fetch(`${API_BASE}/playlists/`);
+      const response = await fetch(`${API_BASE}/playlists/?skip=${playlistSkip}&limit=${PAGE_SIZE}`);
       const data = await response.json();
-      setPlaylists(Array.isArray(data) ? data : []);
+      if (!Array.isArray(data)) {
+        throw new Error('Unexpected response while loading playlists');
+      }
+
+      setPlaylists((current) => [...current, ...data]);
+      setPlaylistSkip((current) => current + data.length);
+      if (data.length < PAGE_SIZE) {
+        setHasMorePlaylists(false);
+      }
     } catch (error) {
       console.error('Error loading playlists:', error);
+    } finally {
+      setIsPlaylistLoading(false);
     }
   };
 
@@ -310,12 +291,7 @@ function App() {
       const playlist = await response.json();
       const videos = Array.isArray(playlist.videos) ? playlist.videos : [];
       setSelectedPlaylist(playlist);
-      setPlaylistVideos(videos);
-      setView('playlist');
-      setShowSearch(false);
-      if (videos.length > 0) {
-        await openVideo(videos[0], 0);
-      }
+      setVideos(videos);
       return playlist;
     } catch (error) {
       console.error('Error loading playlist:', error);
@@ -358,10 +334,10 @@ function App() {
   };
 
   const handleVideoEnded = async () => {
-    if (!selectedPlaylist || playlistVideos.length === 0 || !selectedVideo) return;
-    const currentIndex = playlistVideos.findIndex((item) => item.id === selectedVideo.id);
+    if (!selectedPlaylist || videos.length === 0 || !selectedVideo) return;
+    const currentIndex = videos.findIndex((item) => item.id === selectedVideo.id);
     if (currentIndex === -1) return;
-    const nextVideo = playlistVideos[currentIndex + 1];
+    const nextVideo = videos[currentIndex + 1];
     if (!nextVideo) return;
     await openVideo(nextVideo, 0);
   };
@@ -404,7 +380,6 @@ function App() {
       const results = await response.json();
       setSearchResults(Array.isArray(results) ? results : []);
       setShowSearch(true);
-      setView('all');
     } catch (error) {
       console.error('Search error:', error);
       setSearchResults([]);
@@ -412,23 +387,11 @@ function App() {
     }
   };
 
-  const selectView = (mode) => {
-    setShowSearch(false);
-    if (mode === 'all') {
-      setView('all');
-      return;
-    }
-    setView('playlists');
-  };
-
   const clearSearch = () => {
     setSearchQuery('');
     setSearchResults([]);
     setShowSearch(false);
   };
-
-  const activeVideos = view === 'playlist' ? playlistVideos : videos;
-  const isPlaylistView = view === 'playlists';
 
   return (
     <div className="app-shell">
@@ -456,76 +419,71 @@ function App() {
               </button>
             </div>
           </div>
-          <button className="toggle-btn" onClick={() => selectView(view === 'playlists' ? 'all' : 'playlists')}>
-            {view === 'playlists' ? t('tabs.allVideos', {}, language) : t('tabs.myLists', {}, language)}
-          </button>
-        </div>
-
-        <div className="sidebar-tabs">
-          <button className={`tab-button ${view === 'all' ? 'active' : ''}`} onClick={() => selectView('all')}>
-            {t('tabs.allVideos', {}, language)}
-          </button>
-          <button className={`tab-button ${view === 'playlists' ? 'active' : ''}`} onClick={() => selectView('playlists')}>
-            {t('tabs.myLists', {}, language)}
-          </button>
         </div>
 
         <div className="sidebar-content">
-          {view === 'playlists' ? (
-            <div className="playlist-grid">
-              {playlists.length === 0 ? (
-                <div className="empty-state">{t('empty.noPlaylists', {}, language)}</div>
-              ) : (
-                playlists.map((playlist) => (
-                  <button
-                    key={playlist.id}
-                    className="playlist-item"
-                    type="button"
-                    onClick={() => fetchPlaylistDetails(playlist.id)}
-                  >
-                    <div className="playlist-item-icon">📁</div>
-                    <div>
-                      <div className="playlist-item-title">{playlist.name}</div>
-                      <div className="playlist-item-subtitle">{t('playlist.videosCount', { count: playlist.video_count ?? 0 }, language)}</div>
-                    </div>
-                  </button>
-                ))
-              )}
-            </div>
-          ) : (
-            <div className="video-list" ref={listRef}>
-              {view === 'playlist' && selectedPlaylist ? (
-                <div className="playlist-detail-header">
-                  <div>
-                    <div className="playlist-title">{selectedPlaylist.name}</div>
-                    <div className="playlist-subtitle">{t('playlist.videosCount', { count: playlistVideos.length }, language)}</div>
-                  </div>
-                  <button type="button" className="share-button" onClick={handleSharePlaylist}>
-                    {t('buttons.sharePlaylist', {}, language)}
-                  </button>
-                </div>
-              ) : null}
-              {activeVideos.length === 0 && !isLoading ? (
-                <div className="empty-state">{t('empty.noVideos', {}, language)}</div>
-              ) : (
-                activeVideos.map((video) => (
-                  <VideoCard key={video.id} item={video} onClick={openVideo} />
-                ))
-              )}
-              <div ref={sentinelRef} className="list-sentinel">
-                {isLoading ? t('messages.loading', {}, language) : hasMore && t('messages.loadingMore', {}, language)}
-              </div>
-            </div>
-          )}
-        </div>
+           <div className="playlist-grid">
+             {playlists.length === 0 ? (
+               <div className="empty-state">{t('empty.noPlaylists', {}, language)}</div>
+             ) : (
+               playlists.map((playlist) => (
+                 <div key={playlist.id}>
+                   <button
+                     className={`playlist-item ${selectedPlaylist?.id === playlist.id ? 'active' : ''}`}
+                     type="button"
+                     onClick={() => fetchPlaylistDetails(playlist.id)}
+                   >
+                     <div className="playlist-item-icon">📁</div>
+                     <div>
+                       <div className="playlist-item-title">{playlist.name}</div>
+                       <div className="playlist-item-subtitle">{t('playlist.videosCount', { count: playlist.video_count ?? 0 }, language)}</div>
+                     </div>
+                   </button>
+                   {selectedPlaylist?.id === playlist.id && videos.length > 0 && (
+                     <div className="playlist-videos-list">
+                       {videos.map((video) => (
+                         <button
+                           key={video.id}
+                           className={`playlist-video-item ${selectedVideo?.id === video.id ? 'active' : ''}`}
+                           type="button"
+                           onClick={() => openVideo(video, 0)}
+                         >
+                           <div className="playlist-video-thumb">🎬</div>
+                           <div className="playlist-video-title">{video.title}</div>
+                         </button>
+                       ))}
+                     </div>
+                   )}
+                 </div>
+               ))
+             )}
+             <div ref={playlistSentinelRef} className="list-sentinel">
+               {isPlaylistLoading ? t('messages.loading', {}, language) : hasMorePlaylists && t('messages.loadingMore', {}, language)}
+             </div>
+           </div>
+         </div>
       </aside>
 
       <main className="main-panel">
         <header className="main-header">
           <div>
-            <h1>{t('hero.title', {}, language)}</h1>
-            <p>{t('hero.description', {}, language)}</p>
+            {selectedPlaylist ? (
+              <>
+                <h1>{selectedPlaylist.name}</h1>
+                <div className="playlist-subtitle">{t('playlist.videosCount', { count: videos.length }, language)}</div>
+              </>
+            ) : (
+              <>
+                <h1>{t('hero.title', {}, language)}</h1>
+                <p>{t('hero.description', {}, language)}</p>
+              </>
+            )}
           </div>
+          {selectedPlaylist && (
+            <button type="button" className="share-button" onClick={handleSharePlaylist}>
+              {t('buttons.sharePlaylist', {}, language)}
+            </button>
+          )}
 
           <form className="search-form" onSubmit={handleSearch}>
             <input
@@ -542,7 +500,80 @@ function App() {
             )}
           </form>
         </header>
-
+        {selectedVideo ? (
+          <div className="video-panel">
+            <div className="video-panel-header">
+              <button className="video-panel-close" onClick={closeModal} aria-label="Close video">
+                ✕
+              </button>
+            </div>
+            <div className="video-panel-body">
+              <div className="video-player-col">
+                <div className="modal-player">
+                  <video
+                    key={selectedVideo.id}
+                    ref={videoRef}
+                    controls
+                    autoPlay={!!selectedPlaylist}
+                    src={`${API_BASE}/videos/${selectedVideo.id}/stream`}
+                    preload="metadata"
+                    onLoadedMetadata={() => {
+                      if (videoRef.current && videoStartTime && !isNaN(videoStartTime)) {
+                        videoRef.current.currentTime = videoStartTime;
+                      }
+                    }}
+                    onEnded={handleVideoEnded}
+                  >
+                    {selectedVideo.filepath ? (
+                      <track
+                        default
+                        kind="subtitles"
+                        src={buildSubtitleUrl(selectedVideo.filepath)}
+                        srcLang="ru"
+                        label="Русский"
+                      />
+                    ) : null}
+                    Your browser does not support the video tag.
+                  </video>
+                </div>
+                <div className="video-panel-info">
+                  <div className="video-panel-title">{selectedVideo.title}</div>
+                  <button type="button" className="share-button" onClick={handleShareVideo}>
+                    {t('buttons.shareVideo', {}, language)}
+                  </button>
+                  {copyMessage ? <div className="copy-feedback">{copyMessage}</div> : null}
+                </div>
+              </div>
+              {selectedVideo.transcription ? (
+                <div className="transcript-section">
+                  <div className="transcript-list">
+                    {transcriptBlocks.length === 0 ? (
+                      <div className="empty-state">{t('empty.noTranscript', {}, language)}</div>
+                    ) : (
+                      transcriptBlocks.map(({ timestamp, text }, index) => (
+                        <button
+                          key={index}
+                          type="button"
+                          className="transcript-item"
+                          onClick={() => handleTranscriptClick(timestamp)}
+                        >
+                          <span className="transcript-text">
+                            {timestamp != null ? (
+                              <span className="transcript-time">{formatTime(timestamp)}</span>
+                            ) : null}
+                            {text.replace(/^\d{1,2}:\d{2}(?::\d{2})?\s+/, '')}
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="empty-state transcript-empty">{t('empty.noTranscript', {}, language)}</div>
+              )}
+            </div>
+          </div>
+        ) : null}
         {showSearch ? (
           <section className="search-results">
             <div className="search-results-header">
@@ -570,6 +601,20 @@ function App() {
               )}
             </div>
           </section>
+        ) : selectedPlaylist ? (
+          <section className="dashboard-panel">
+            <div className="dashboard-content">
+              {videos.length === 0 ? (
+                <div className="empty-state">{t('empty.noVideos', {}, language)}</div>
+              ) : (
+                <div className="videos-grid">
+                  {videos.map((video) => (
+                    <VideoCard key={video.id} item={video} onClick={openVideo} />
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
         ) : (
           <section className="hero-panel">
             <div className="hero-card">
@@ -579,88 +624,8 @@ function App() {
           </section>
         )}
       </main>
-
-      {selectedVideo ? (
-        <div className="modal-overlay" onClick={closeModal}>
-          <div className="modal-window" onClick={(event) => event.stopPropagation()}>
-            <div className="modal-body">
-              <div className="modal-video-column">
-                <div className="modal-close-row">
-                  <button className="modal-close" onClick={closeModal} aria-label="Close video modal">
-                    ×
-                  </button>
-                </div>
-                <div className="modal-player">
-                  <video
-                    key={selectedVideo.id}
-                    ref={videoRef}
-                    controls
-                    autoPlay={view === 'playlist' && !!selectedPlaylist}
-                    src={`${API_BASE}/videos/${selectedVideo.id}/stream`}
-                    preload="metadata"
-                    onLoadedMetadata={() => {
-                      if (videoRef.current && videoStartTime && !isNaN(videoStartTime)) {
-                        videoRef.current.currentTime = videoStartTime;
-                      }
-                    }}
-                    onEnded={handleVideoEnded}
-                  >
-                    {selectedVideo.filepath ? (
-                      <track
-                        default
-                        kind="subtitles"
-                        src={buildSubtitleUrl(selectedVideo.filepath)}
-                        srcLang="ru"
-                        label="Русский"
-                      />
-                    ) : null}
-                    Your browser does not support the video tag.
-                  </video>
-                </div>
-                <div className="video-player-footer">
-                  <div className="video-player-title">{selectedVideo.title}</div>
-                  <button type="button" className="share-button" onClick={handleShareVideo}>
-                    {t('buttons.shareVideo', {}, language)}
-                  </button>
-                </div>
-                {copyMessage ? <div className="copy-feedback">{copyMessage}</div> : null}
-              </div>
-              <div className="modal-info">                
-                {selectedVideo.transcription ? (
-                  <div className="transcript-section">
-                    
-                    <div className="transcript-list">
-                      {transcriptBlocks.length === 0 ? (
-                        <div className="empty-state">{t('empty.noTranscript', {}, language)}</div>
-                      ) : (
-                        transcriptBlocks.map(({ timestamp, text }, index) => (
-                          <button
-                            key={index}
-                            type="button"
-                            className="transcript-item"
-                            onClick={() => handleTranscriptClick(timestamp)}
-                          >
-                            <span className="transcript-text">
-                              {timestamp != null ? (
-                                <span className="transcript-time">{formatTime(timestamp)}</span>
-                              ) : null}
-                              {text.replace(/^\d{1,2}:\d{2}(?::\d{2})?\s+/, '')}
-                            </span>
-                          </button>
-                        ))
-                      )}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="modal-text">{t('empty.noSubtitles', {}, language)}</div>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      ) : null}
     </div>
-  );
+	);
 }
 
-export default App;
+	export default App;
