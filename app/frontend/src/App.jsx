@@ -197,6 +197,8 @@ async function copyToClipboard(text) {
 function App() {
   const [videos, setVideos] = useState([]);
   const [playlists, setPlaylists] = useState([]);
+  const [playlistsWithVideos, setPlaylistsWithVideos] = useState([]);
+  const [isDashboardLoading, setIsDashboardLoading] = useState(false);
   const [selectedPlaylist, setSelectedPlaylist] = useState(null);
   const [selectedVideo, setSelectedVideo] = useState(null);
   const [transcriptBlocks, setTranscriptBlocks] = useState([]);
@@ -211,12 +213,13 @@ function App() {
   const [language, setLanguage] = useState(localStorage.getItem('language') || 'ru');
   const playlistSentinelRef = useRef(null);
   const videoRef = useRef(null);
+  const initialLoadDoneRef = useRef(false);
 
-  useEffect(() => {
-    localStorage.setItem('language', language);
-  }, [language]);
+   useEffect(() => {
+     localStorage.setItem('language', language);
+   }, [language]);
 
-  useEffect(() => {
+   useEffect(() => {
     const { video, playlist, t } = getUrlParams();
 
     if (playlist) {
@@ -228,8 +231,7 @@ function App() {
       }
       return;
     }
-
-    // Load initial playlists
+    initialLoadDoneRef.current = true;
     fetchPlaylists();
 
     if (video) {
@@ -237,53 +239,88 @@ function App() {
         if (vid) openVideo(vid, t || 0);
       });
     }
-}, []);
+  }, []);
 
    useEffect(() => {
-     const container = document.querySelector('.sidebar-content');
-     const anchor = playlistSentinelRef.current;
-     if (!container || !anchor) return;
+     if (!initialLoadDoneRef.current) return;
+     if (playlists.length === 0) {
+       setPlaylistsWithVideos([]);
+       return;
+     }
+     if (!hasMorePlaylists && playlistsWithVideos.length === 0 && !isDashboardLoading && playlists.length > 0) {
+       loadPlaylistsWithVideos();
+     }
+   }, [hasMorePlaylists, playlists.length, isDashboardLoading, playlistsWithVideos.length]);
 
-     const root = container.scrollHeight > container.clientHeight ? container : null;
-     const observer = new IntersectionObserver(
-       (entries) => {
-         if (entries[0].isIntersecting && !isPlaylistLoading && hasMorePlaylists) {
-           fetchPlaylists();
-         }
-       },
-       {
-         root,
-         rootMargin: '0px 0px 300px 0px',
-         threshold: 0.1,
-       }
-     );
+   const loadPlaylistsWithVideos = async () => {
+     setIsDashboardLoading(true);
+     try {
+       const results = await Promise.allSettled(
+         playlists.map((playlist) =>
+           fetch(`${API_BASE}/playlists/${playlist.id}`)
+             .then((res) => res.json())
+             .catch((err) => {
+               console.error(`Failed to load playlist ${playlist.id}:`, err);
+               return null;
+             })
+         )
+       );
+       const loaded = results
+         .map((result, index) => (result.status === 'fulfilled' ? result.value : null))
+         .filter(Boolean);
+       setPlaylistsWithVideos(loaded);
+     } catch (error) {
+       console.error('Error loading playlists with videos:', error);
+     } finally {
+       setIsDashboardLoading(false);
+     }
+   };
 
-     observer.observe(anchor);
-     return () => observer.disconnect();
-   }, [hasMorePlaylists, isPlaylistLoading]);
+  useEffect(() => {
+    const container = document.querySelector('.sidebar-content');
+    const anchor = playlistSentinelRef.current;
+    if (!container || !anchor) return;
+
+    const root = container.scrollHeight > container.clientHeight ? container : null;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0].isIntersecting && !isPlaylistLoading && hasMorePlaylists) {
+          fetchPlaylists();
+        }
+      },
+      {
+        root,
+        rootMargin: '0px 0px 300px 0px',
+        threshold: 0.1,
+      }
+    );
+
+    observer.observe(anchor);
+    return () => observer.disconnect();
+  }, [hasMorePlaylists, isPlaylistLoading]);
 
    const fetchPlaylists = async () => {
-    if (isPlaylistLoading || !hasMorePlaylists) return;
-    setIsPlaylistLoading(true);
+     if (isPlaylistLoading || !hasMorePlaylists) return;
+     setIsPlaylistLoading(true);
 
-    try {
-      const response = await fetch(`${API_BASE}/playlists/?skip=${playlistSkip}&limit=${PAGE_SIZE}`);
-      const data = await response.json();
-      if (!Array.isArray(data)) {
-        throw new Error('Unexpected response while loading playlists');
-      }
+     try {
+       const response = await fetch(`${API_BASE}/playlists/?skip=${playlistSkip}&limit=${PAGE_SIZE}`);
+       const data = await response.json();
+       if (!Array.isArray(data)) {
+         throw new Error('Unexpected response while loading playlists');
+       }
 
-      setPlaylists((current) => [...current, ...data]);
-      setPlaylistSkip((current) => current + data.length);
-      if (data.length < PAGE_SIZE) {
-        setHasMorePlaylists(false);
-      }
-    } catch (error) {
-      console.error('Error loading playlists:', error);
-    } finally {
-      setIsPlaylistLoading(false);
-    }
-  };
+       setPlaylists((current) => [...current, ...data]);
+       setPlaylistSkip((current) => current + data.length);
+       if (data.length < PAGE_SIZE) {
+         setHasMorePlaylists(false);
+       }
+     } catch (error) {
+       console.error('Error loading playlists:', error);
+     } finally {
+       setIsPlaylistLoading(false);
+     }
+   };
 
   const fetchPlaylistDetails = async (playlistId) => {
     try {
@@ -469,7 +506,19 @@ function App() {
           <div>
             {selectedPlaylist ? (
               <>
-                <h1>{selectedPlaylist.name}</h1>
+                <div className="dashboard-header-row">
+                  <button
+                    type="button"
+                    className="back-button"
+                    onClick={() => {
+                      setSelectedPlaylist(null);
+                      setVideos([]);
+                    }}
+                  >
+                    &#8592;
+                  </button>
+                  <h1 style={{flex: 1}}>{selectedPlaylist.name}</h1>
+                </div>
                 <div className="playlist-subtitle">{t('playlist.videosCount', { count: videos.length }, language)}</div>
               </>
             ) : (
@@ -616,10 +665,28 @@ function App() {
             </div>
           </section>
         ) : (
-          <section className="hero-panel">
-            <div className="hero-card">
-              <h2>{t('hero.title', {}, language)}</h2>
-              <p>{t('hero.description', {}, language)}</p>
+          <section className="dashboard-panel">
+            <div className="dashboard-content">
+              {isDashboardLoading ? (
+                <div className="empty-state">{t('messages.loading', {}, language)}</div>
+              ) : playlistsWithVideos.length === 0 && playlists.length === 0 ? (
+                <div className="empty-state">{t('empty.noPlaylists', {}, language)}</div>
+              ) : (
+                playlistsWithVideos.map((playlist) => (
+                  <div key={playlist.id} className="playlist-section">
+                    <h2 className="playlist-section-title">{playlist.name}</h2>
+                    {playlist.videos.length === 0 ? (
+                      <div className="empty-state">{t('empty.noVideos', {}, language)}</div>
+                    ) : (
+                      <div className="videos-grid">
+                        {playlist.videos.map((video) => (
+                          <VideoCard key={video.id} item={video} onClick={openVideo} />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
             </div>
           </section>
         )}
