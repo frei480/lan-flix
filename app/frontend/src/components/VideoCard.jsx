@@ -1,6 +1,6 @@
-function VideoCard({ item, onClick }) {
+function VideoCard({ item, onClick, playlistId }) {
   return (
-    <button type="button" className="video-card" onClick={() => onClick(item)}>
+    <button type="button" className="video-card" onClick={() => onClick(item, 0, playlistId)}>
       <div className="video-card-thumb">🎬</div>
       <div className="video-card-details">
         <div className="video-card-title">{item.title}</div>

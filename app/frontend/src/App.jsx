@@ -223,12 +223,13 @@ function App() {
     const { video, playlist, t } = getUrlParams();
 
     if (playlist) {
-      fetchPlaylistDetails(playlist);
-      if (video) {
-        fetchVideoById(video).then((vid) => {
-          if (vid) openVideo(vid, t || 0);
-        });
-      }
+      fetchPlaylistDetails(playlist).then((pl) => {
+        if (video && pl) {
+          fetchVideoById(video).then((vid) => {
+            if (vid) openVideo(vid, t || 0, playlist);
+          });
+        }
+      });
       return;
     }
     initialLoadDoneRef.current = true;
@@ -236,7 +237,7 @@ function App() {
 
     if (video) {
       fetchVideoById(video).then((vid) => {
-        if (vid) openVideo(vid, t || 0);
+        if (vid) openVideo(vid, t || 0, playlist);
       });
     }
   }, []);
@@ -252,29 +253,32 @@ function App() {
      }
    }, [hasMorePlaylists, playlists.length, isDashboardLoading, playlistsWithVideos.length]);
 
-   const loadPlaylistsWithVideos = async () => {
-     setIsDashboardLoading(true);
-     try {
-       const results = await Promise.allSettled(
-         playlists.map((playlist) =>
-           fetch(`${API_BASE}/playlists/${playlist.id}`)
-             .then((res) => res.json())
-             .catch((err) => {
-               console.error(`Failed to load playlist ${playlist.id}:`, err);
-               return null;
-             })
-         )
-       );
-       const loaded = results
-         .map((result, index) => (result.status === 'fulfilled' ? result.value : null))
-         .filter(Boolean);
-       setPlaylistsWithVideos(loaded);
-     } catch (error) {
-       console.error('Error loading playlists with videos:', error);
-     } finally {
-       setIsDashboardLoading(false);
-     }
-   };
+    const loadPlaylistsWithVideos = async () => {
+      setIsDashboardLoading(true);
+      try {
+        const results = await Promise.allSettled(
+          playlists.map((playlist) =>
+            fetch(`${API_BASE}/playlists/${playlist.id}`)
+              .then((res) => {
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                return res.json();
+              })
+              .catch((err) => {
+                console.warn(`Skipping playlist ${playlist.id}:`, err.message);
+                return null;
+              })
+          )
+        );
+        const loaded = results
+          .map((result) => (result.status === 'fulfilled' ? result.value : null))
+          .filter((item) => item && item.id);
+        setPlaylistsWithVideos(loaded);
+      } catch (error) {
+        console.error('Error loading playlists with videos:', error);
+      } finally {
+        setIsDashboardLoading(false);
+      }
+    };
 
   useEffect(() => {
     const container = document.querySelector('.sidebar-content');
@@ -298,6 +302,17 @@ function App() {
     observer.observe(anchor);
     return () => observer.disconnect();
   }, [hasMorePlaylists, isPlaylistLoading]);
+
+   useEffect(() => {
+     if (!selectedVideo) return;
+     const timer = setTimeout(() => {
+      const activeItem = document.querySelector('.playlist-video-item.active');
+       if (activeItem) {
+         activeItem.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+       }
+     }, 100);
+     return () => clearTimeout(timer);
+   }, [selectedVideo]);
 
    const fetchPlaylists = async () => {
      if (isPlaylistLoading || !hasMorePlaylists) return;
@@ -353,7 +368,7 @@ function App() {
     }
   };
 
-  const openVideo = async (video, startTime = 0) => {
+   const openVideo = async (video, startTime = 0, playlistId = null) => {
     let data = video;
     if (!video.filepath || !video.transcription) {
       const fetched = await fetchVideoById(video.id);
@@ -362,6 +377,21 @@ function App() {
     setSelectedVideo(data);
     setTranscriptBlocks(parseTranscription(data.transcription));
     setVideoStartTime(startTime);
+
+    const resolvedPlaylistId = playlistId || (() => {
+      const found = playlistsWithVideos.find(p => (p.videos || []).some(v => v.id === data.id));
+      return found ? found.id : null;
+    })();
+
+    if (resolvedPlaylistId && (!selectedPlaylist || selectedPlaylist.id !== resolvedPlaylistId)) {
+      const existing = playlistsWithVideos.find(p => p.id === resolvedPlaylistId);
+      if (existing) {
+        setSelectedPlaylist(existing);
+        setVideos(existing.videos || []);
+      } else {
+        await fetchPlaylistDetails(resolvedPlaylistId);
+      }
+    }
   };
 
   const handleTranscriptClick = (timestamp) => {
@@ -657,8 +687,8 @@ function App() {
                 <div className="empty-state">{t('empty.noVideos', {}, language)}</div>
               ) : (
                 <div className="videos-grid">
-                  {videos.map((video) => (
-                    <VideoCard key={video.id} item={video} onClick={openVideo} />
+                   {videos.map((video) => (
+                            <VideoCard key={video.id} item={video} onClick={openVideo} playlistId={selectedPlaylist.id} />
                   ))}
                 </div>
               )}
@@ -680,7 +710,7 @@ function App() {
                     ) : (
                       <div className="videos-grid">
                         {playlist.videos.map((video) => (
-                          <VideoCard key={video.id} item={video} onClick={openVideo} />
+                           <VideoCard key={video.id} item={video} onClick={openVideo} playlistId={playlist.id} />
                         ))}
                       </div>
                     )}
